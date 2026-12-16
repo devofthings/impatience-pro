@@ -85,6 +85,8 @@ struct Check {
         }
         var missing = CheerVoices(folder: nil)
         check(missing.next(for: .vamos) == nil, "missing voices leave the chime available")
+        checkFeedback()
+        checkTapDetector()
 
         let second = CGRect(x: -1920, y: 1080, width: 1920, height: 1040)
         var place = Placement(horizontal: 1, vertical: 1)
@@ -261,9 +263,119 @@ struct Check {
             !control.touch.isVisible && !control.overlay.isVisible && control.nextFrame?.isValid != true,
             "hidden overlay stops drawing")
 
+        func tapsMenu() -> NSMenu { control.makeMenu().item(withTitle: "Mac taps")!.submenu! }
+        check(control.macTapAction == .off && tapsMenu().item(withTitle: "Off")?.state == .on,
+              "Mac taps require opt-in")
+        choose(tapsMenu(), "Cheer")
+        choose(tapsMenu(), "More sensitive")
+        check(control.macTapAction == .cheer && tapsMenu().item(withTitle: "More sensitive")?.state == .on,
+              "Mac tap action and sensitivity persist while hidden")
+        control.motion = Motion()
+        control.macTapped()
+        check(control.motion.streak == 0, "hidden robot ignores Mac taps")
+        choose(tapsMenu(), "Off")
+        control.refresh()
+        control.macTapped()
+        check(visible() && control.motion.streak == 0, "disabled Mac taps have no effect")
+        // Supply detected taps directly so the checks never need real motion hardware.
+        defaults.set(MacTapAction.cheer.rawValue, forKey: "macTaps")
+        control.macTapped()
+        check(control.motion.mode == .cheer && control.motion.cheer == .komOp && control.motion.streak == 1,
+              "Mac tap uses Cheer with the pinned phrase")
+        control.macTapped()
+        check(control.motion.streak == 1, "an immediate second signal cannot double the action")
+        control.motion = Motion(mode: .cheer)
+        defaults.set(MacTapAction.repeatSelection.rawValue, forKey: "macTaps")
+        control.macTapped()
+        check(control.motion.mode == .cheer && control.motion.streak == 1, "Mac tap repeats selected action")
+        control.motion = Motion(mode: .cheer)
+        defaults.set(MacTapAction.whip.rawValue, forKey: "macTaps")
+        control.pad.dragging = true
+        control.macTapped()
+        check(control.motion.streak == 0, "dragging suppresses Mac taps")
+        control.pad.dragging = false
+        control.macTapped()
+        check(control.motion.mode == .whip && control.motion.streak == 1, "Mac tap uses Whip")
+        control.hide()
+
         try checkHooks(.codex, name: "impatience-activity", cancel: "Interrupt")
         try checkHooks(.claude, name: "impatience-pro-activity", cancel: "StopFailure")
         print("Passed \(count) checks. No failures.")
+    }
+
+    static func checkFeedback() {
+        final class SlowOutput: AudioOutput {
+            let started = DispatchSemaphore(value: 0)
+            let resume = DispatchSemaphore(value: 0)
+            let finished = DispatchSemaphore(value: 0)
+            var events = [String]()
+            var blockedUI = false
+            func prepare() {
+                blockedUI = Thread.isMainThread
+                started.signal()
+                if resume.wait(timeout: .now() + 2) != .success { blockedUI = true }
+            }
+            func silence() { events.append("stop") }
+            func play(_ motion: Motion, volume: Float, voice: Bool) {
+                blockedUI = blockedUI || Thread.isMainThread
+                events.append(motion.mode.rawValue)
+                if motion.mode == .cheer { finished.signal() }
+            }
+        }
+        let output = SlowOutput()
+        let feedback = Feedback(output: output)
+        feedback.prepare(at: 0)
+        check(output.started.wait(timeout: .now() + 1) == .success, "audio warmup starts")
+        feedback.play(Motion(), volume: 1, voice: false)
+        feedback.silence()
+        feedback.play(Motion(), volume: 0, voice: false)
+        feedback.play(Motion(mode: .cheer), volume: 1, voice: true)
+        output.resume.signal()
+        check(output.finished.wait(timeout: .now() + 1) == .success && !output.blockedUI,
+              "slow audio startup and playback leave the UI thread free")
+        check(output.events == ["stop", "cheer"], "silence cancels queued audio and zero volume stays quiet")
+    }
+
+    static func checkTapDetector() {
+        var report = [UInt8](repeating: 0, count: 22)
+        report[8] = 1
+        report[11] = 128
+        report[16] = 255
+        report[17] = 255
+        check(report.withUnsafeBytes { MacTaps.vector(in: $0) } == SIMD3(1, 0.5, -1),
+              "motion report decodes signed, unaligned axes")
+        report.removeLast()
+        check(report.withUnsafeBytes { MacTaps.vector(in: $0) } == nil, "reject truncated sensor reports")
+        let rest = SIMD3(0.0, 0, -1)
+        let detector = TapDetector(sensitive: false)
+        check(!detector.acceleration(rest, at: 0) && !detector.ready, "requires both motion sensors")
+        func sample(_ i: Int, z: Double = 0, spin: Double = 0, using d: TapDetector) -> Bool {
+            let now = Double(i) / 200
+            d.rotation(SIMD3(spin, 0, 0), at: now)
+            return d.acceleration(rest + SIMD3(0, 0, z), at: now)
+        }
+        let sensitive = TapDetector(sensitive: true)
+        for d in [detector, sensitive] {
+            let noise = (1...60).contains { i in sample(i, z: i == 2 ? 0.3 : 0.004 * sin(Double(i)), using: d) }
+            check(d.ready && !noise, "ignore startup and small vibrations")
+        }
+        check(!sample(61, z: 0.03, using: detector) && sample(61, z: 0.03, using: sensitive),
+              "more sensitive picks up lighter taps")
+        for gyroFirst in [true, false] {
+            let light = TapDetector(sensitive: false)
+            for i in 1...60 { _ = sample(i, using: light) }
+            let first = sample(61, z: gyroFirst ? 0 : 0.019, spin: gyroFirst ? 6 : 0, using: light)
+            let second = sample(62, z: 0.019, spin: gyroFirst ? 0 : 6, using: light)
+            check(!first && second, "light tap pairs motion reports with gyro first = \(gyroFirst)")
+        }
+        check(sample(62, z: -0.15, using: detector), "a short impulse triggers a tap")
+        check(!(63...180).contains { sample($0, z: $0 == 68 ? 0.2 : 0, using: detector) },
+              "rebound and vibration produce no extra taps")
+        check(sample(181, z: 0.12, using: detector), "a later tap triggers again")
+        check(!(182...310).contains { sample($0, z: $0 == 310 ? 0.3 : 0, spin: 25, using: detector) },
+              "gyroscope suppresses impulses while moving the laptop")
+        check(!sample(450, z: 0.4, using: detector), "stale samples reset the baseline")
+        check(!detector.acceleration(rest, at: 3), "missing gyroscope updates suppress triggers")
     }
 
     static func checkHooks(_ client: Activity.Client, name: String, cancel: String) throws {

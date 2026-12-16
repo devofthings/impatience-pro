@@ -28,6 +28,12 @@ If macOS reports malware or a damaged app, stop. [Apple explains the different a
 - **Cheer** throws confetti and calls out **¡Vamos!**, **Los jetzt!**, **Yallah!**, **Dai!** or **Kom op!**. Each phrase has two built-in voice recordings. Pick a favorite under **Cheer phrase**.
 - **Click the robot** to repeat the last action. Drag to move it. Right-click it or use the lightning icon in the menu bar to mute it, reduce motion, or reset its position.
 
+## Tap your MacBook
+
+On a supported MacBook, right-click the robot or open the lightning bubble in the menu bar. Under **Mac taps**, choose **Whip**, **Cheer**, or **Repeat selected action**. With the robot visible and the MacBook resting on a desk, tap the palm rest gently with a fingertip. If light taps go unnoticed, try **More sensitive**. Choose **Off** to disable the feature.
+
+Mac taps are off by default. The app uses the built-in accelerometer and gyroscope while the robot is visible. It processes motion locally, without saving readings or using the microphone. Support depends on the Mac model and macOS version. If **Mac taps (unavailable)** appears, both buttons still work.
+
 ## Choose when the robot appears
 
 Right-click the robot or open the lightning bubble in the Mac menu bar, then choose **Visibility**. The menu bar works even while the robot is hidden.
@@ -52,7 +58,7 @@ To uninstall, choose **Remove Plugin** in each activity menu you used, quit Impa
 
 From this directory on a Mac with a recent Xcode toolchain, run `/bin/bash build.sh`. This compiles both Mac architectures, generates the icon, signs the app locally, and creates the shareable disk image in `Release`. No package downloads are needed.
 
-Run `/bin/bash build.sh test` to exercise the animation state, audio, visibility, window events, menu, layout, and local notifications. Tests create temporary preferences and send the same activity signals the robot receives from Codex and Claude Code. They do not install plugins or send prompts.
+Run `/bin/bash build.sh test` to exercise the animation state, audio, tap detection, visibility, window events, menu, layout, and local notifications. Tests use simulated sensor readings, create temporary preferences, and send the same activity signals the robot receives from Codex and Claude Code. They do not install plugins or send prompts.
 
 The ten 48 kHz mono WAVs in `Source/Voices` were generated locally with VoxCPM2. Each language has two takes. The robot alternates takes for each phrase independently. Playback uses the files packaged with the app and needs no internet connection, speech model, or downloaded system voices.
 

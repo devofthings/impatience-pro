@@ -37,6 +37,14 @@ extension Companion: NSMenuDelegate {
             add(menu, "Whip", #selector(performAction(_:)), symbol: "bolt.fill")
             add(menu, "Cheer", #selector(performAction(_:)), tag: 1, symbol: "sparkles")
         }
+        let taps = submenu(tapsUnavailable ? "Mac taps (unavailable)" : "Mac taps")
+        add(taps, tapsUnavailable ? "Motion sensors unavailable" : "Tap the palm rest gently", nil)
+        for action in MacTapAction.allCases {
+            add(taps, action.title, #selector(chooseMacTaps(_:)), tag: action.rawValue, check: macTapAction == action)
+        }
+        taps.addItem(.separator())
+        add(taps, "More sensitive", #selector(toggleTapSensitivity),
+            check: defaults.bool(forKey: "sensitiveTaps"))
         let visibilityMenu = submenu("Visibility")
         add(visibilityMenu, "Always visible", #selector(chooseVisibility(_:)),
             tag: Visibility.always.rawValue, check: visibility == .always)
@@ -92,6 +100,17 @@ extension Companion: NSMenuDelegate {
         tap(item.tag == 1 ? .cheer : .whip)
     }
 
+    @objc private func chooseMacTaps(_ item: NSMenuItem) {
+        guard let action = MacTapAction(rawValue: item.tag) else { return }
+        defaults.set(action.rawValue, forKey: "macTaps")
+        updateMacTaps()
+    }
+
+    @objc private func toggleTapSensitivity() {
+        defaults.set(!defaults.bool(forKey: "sensitiveTaps"), forKey: "sensitiveTaps")
+        if macTapAction != .off { updateMacTaps() }
+    }
+
     @objc private func chooseVisibility(_ item: NSMenuItem) {
         guard let choice = Visibility(rawValue: item.tag) else { return }
         defaults.set(choice == .always, forKey: "allApps")
@@ -110,6 +129,7 @@ extension Companion: NSMenuDelegate {
 
     @objc private func choosePhrase(_ item: NSMenuItem) {
         defaults.set(item.tag, forKey: "phrase")
+        if motion.mode != .cheer { feedback.silence() }
         motion.select(.cheer)
         defaults.set("cheer", forKey: "mode")
         paint()

@@ -14,6 +14,11 @@ A little robot for long waits
 
 Cheer cycles through ¡VAMOS!, LOS JETZT!, YALLAH!, DAI!, and KOM OP! Pick a favorite under Cheer phrase. Each phrase alternates between two built-in, computer-generated recordings in its own language. They work offline. Choose Sound → Speak cheers to toggle speech or Mute to silence everything.
 
+Mac taps
+On a supported MacBook, open Mac taps in the robot’s menu and choose Whip, Cheer, or Repeat selected action. Rest the MacBook on a desk and tap the palm rest gently with a fingertip. If needed, choose More sensitive. Choose Off to stop.
+
+Mac taps are off by default. While enabled and the robot is visible, the app uses the built-in gyroscope and accelerometer locally. It never saves readings or uses the microphone. If the motion sensors are unavailable, both buttons still work.
+
 Visibility
 Open the lightning bubble in the Mac menu bar, even when the robot is hidden. Choose Visibility.
 

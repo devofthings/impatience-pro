@@ -114,35 +114,82 @@ struct CheerVoices {
     }
 }
 
-final class Feedback {
-    private var voices = CheerVoices()
-    private var spoken: NSSound?
-    private var playing = [NSSound]()
-    private var bank = [Mode: [Data]]()
+protocol AudioOutput {
+    func prepare()
+    func silence()
+    func play(_ motion: Motion, volume: Float, voice: Bool)
+}
 
-    init() {
-        for mode: Mode in [.whip, .cheer] {
-            bank[mode] = [0, 2, 4, 7].map { Sound.wave(Sound.samples(mode, variant: $0)) }
+// NSSound can block while waking the audio device. Keep every operation in order
+// on one worker, including stops when the user changes modes or hides the robot.
+final class Feedback {
+    private final class Session {}
+    private var session = Session()
+    private var lastUse = -Double.infinity
+    private let queue = DispatchQueue(label: "app.codexwhip.audio", qos: .userInitiated)
+    private let output: AudioOutput
+
+    init(output: AudioOutput = Sounds()) {
+        self.output = output
+    }
+
+    func prepare(at now: Double) {
+        guard now - lastUse > 3 else { return }
+        lastUse = now
+        queue.async { [weak session, output] in
+            if session != nil { output.prepare() }
         }
     }
 
     func silence() {
-        playing.forEach { $0.stop() }
-        playing.removeAll()
+        // Invalidate clicks still queued behind a cold device start.
+        session = Session()
+        queue.async { [output] in output.silence() }
+    }
+
+    func play(_ motion: Motion, volume: Float, voice: Bool) {
+        guard volume > 0 else { return }
+        lastUse = motion.lastTap
+        queue.async { [weak session, output] in
+            guard session != nil else { return }
+            output.play(motion, volume: volume, voice: voice)
+        }
+    }
+}
+
+final class Sounds: AudioOutput {
+    private var voices = CheerVoices()
+    private var spoken: NSSound?
+    private let warmup = NSSound(data: Sound.wave([Double](repeating: 0, count: Sound.rate / 100)))
+    private var bank = [Mode: [NSSound?]]()
+
+    init() {
+        for mode: Mode in [.whip, .cheer] {
+            bank[mode] = [0, 2, 4, 7].map { NSSound(data: Sound.wave(Sound.samples(mode, variant: $0))) }
+        }
+    }
+
+    func prepare() {
+        // A single 10 ms silent clip primes the output without an idle audio loop.
+        warmup?.play()
+    }
+
+    func silence() {
+        for clips in bank.values {
+            for clip in clips where clip?.isPlaying == true { clip?.stop() }
+        }
         spoken?.stop()
         spoken = nil
     }
 
     func play(_ motion: Motion, volume: Float, voice: Bool) {
-        guard volume > 0 else { return }
         spoken?.stop()
         spoken = nil
-        playing.removeAll { !$0.isPlaying }
-        if playing.count >= 4 { playing.removeFirst().stop() }
         let index = max(0, motion.streak - 1) % 4
-        if let data = bank[motion.mode]?[index], let clip = NSSound(data: data) {
+        if let clip = bank[motion.mode]?[index] {
+            if clip.isPlaying { clip.stop() }
+            clip.currentTime = 0
             clip.volume = volume * (motion.mode == .cheer ? (voice ? 0.43 : 0.67) : 0.94)
-            playing.append(clip)
             clip.play()
         }
         guard voice, motion.mode == .cheer, let line = voices.next(for: motion.cheer) else { return }

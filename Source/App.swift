@@ -9,6 +9,8 @@ final class Companion: NSObject, NSApplicationDelegate {
     let overlay = FloatingPanel(interactive: false)
     let activity = Activity()
     let feedback = Feedback()
+    private var macTaps: MacTaps?
+    private(set) var tapsUnavailable = false
     var motion: Motion
     var placement: Placement
     var host = CGRect.zero
@@ -19,6 +21,7 @@ final class Companion: NSObject, NSApplicationDelegate {
     var now: Double { ProcessInfo.processInfo.systemUptime }
     var scale: Double { defaults.double(forKey: "size") }
     var favorite: Cheer? { Cheer(rawValue: defaults.integer(forKey: "phrase")) }
+    var macTapAction: MacTapAction { MacTapAction(rawValue: defaults.integer(forKey: "macTaps")) ?? .off }
     var visibility: Visibility { defaults.bool(forKey: "allApps") ? .always : .focused }
     var extraApps: [String] { defaults.stringArray(forKey: "extraApps") ?? [] }
 
@@ -36,7 +39,11 @@ final class Companion: NSObject, NSApplicationDelegate {
         touch.contentView = pad
         overlay.contentView = art
         pad.onTap = { [weak self] mode in self?.tap(mode) }
-        pad.onHover = { [weak self] in self?.paint() }
+        pad.onHover = { [weak self] in
+            guard let self else { return }
+            self.paint()
+            if self.pad.hover { self.prepareSound() }
+        }
         pad.onMove = { [weak self] origin, finished in
             guard let self else { return }
             self.placement.drag(to: origin, in: self.host, scale: self.scale)
@@ -68,6 +75,7 @@ final class Companion: NSObject, NSApplicationDelegate {
             self.paint()
         }
         let nc = NSWorkspace.shared.notificationCenter
+        nc.addObserver(self, selector: #selector(hide), name: NSWorkspace.willSleepNotification, object: nil)
         for event in [
             NSWorkspace.didActivateApplicationNotification, NSWorkspace.activeSpaceDidChangeNotification,
             NSWorkspace.didWakeNotification,
@@ -88,6 +96,7 @@ final class Companion: NSObject, NSApplicationDelegate {
     }
 
     func applicationWillTerminate(_ notification: Notification) {
+        macTaps = nil
         follow?.invalidate()
         nextFrame?.invalidate()
         feedback.silence()
@@ -136,10 +145,18 @@ final class Companion: NSObject, NSApplicationDelegate {
             touch.orderFrontRegardless()
             overlay.orderFrontRegardless()
             paint()
+            prepareSound()
+            updateMacTaps()
         }
     }
 
-    func hide() {
+    func prepareSound() {
+        if !defaults.bool(forKey: "muted") && defaults.float(forKey: "volume") > 0 {
+            feedback.prepare(at: now)
+        }
+    }
+
+    @objc func hide() {
         stopFollowing()
         hidePanels()
     }
@@ -150,12 +167,40 @@ final class Companion: NSObject, NSApplicationDelegate {
     }
 
     private func hidePanels() {
+        macTaps = nil
         guard touch.isVisible || overlay.isVisible else { return }
         touch.orderOut(nil)
         overlay.orderOut(nil)
         pad.hover = false
         nextFrame?.invalidate()
         feedback.silence()
+    }
+
+    func updateMacTaps() {
+        macTaps = nil
+        tapsUnavailable = false
+        guard macTapAction != .off, touch.isVisible, overlay.isVisible else { return }
+        macTaps = MacTaps(
+            sensitive: defaults.bool(forKey: "sensitiveTaps"),
+            onTap: { [weak self] in self?.macTapped() },
+            unavailable: { [weak self] in self?.disableMacTaps() })
+        if macTaps == nil { disableMacTaps() }
+    }
+
+    private func disableMacTaps() {
+        macTaps = nil
+        tapsUnavailable = true
+        defaults.set(MacTapAction.off.rawValue, forKey: "macTaps")
+    }
+
+    func macTapped() {
+        guard touch.isVisible, overlay.isVisible, !pad.dragging, now - motion.lastTap > 0.3 else { return }
+        switch macTapAction {
+        case .off: return
+        case .repeatSelection: tap(nil)
+        case .whip: tap(.whip)
+        case .cheer: tap(.cheer)
+        }
     }
 
     func layout() {
