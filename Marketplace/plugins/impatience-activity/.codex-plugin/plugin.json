@@ -1,0 +1,13 @@
+{
+  "name": "impatience-activity",
+  "version": "1.0.0",
+  "description": "Wake up the floating robot when Codex starts a turn and show a checkmark when it finishes.",
+  "hooks": "./hooks/hooks.json",
+  "interface": {
+    "displayName": "Impatience Pro Activity",
+    "shortDescription": "Show local turn activity on the floating Mac robot.",
+    "longDescription": "Sends fixed start, finish and cancel signals to Impatience Pro on this Mac. The commands ignore the text and metadata passed to them by Codex.",
+    "developerName": "Impatience Pro",
+    "category": "Productivity"
+  }
+}

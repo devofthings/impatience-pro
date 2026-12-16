@@ -1,0 +1,53 @@
+{
+  "description": "Signal Impatience Pro on this Mac without reading any hook input.",
+  "hooks": {
+    "UserPromptSubmit": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "/usr/bin/notifyutil -z 0 -p app.codexwhip.activity.start </dev/null >/dev/null 2>&1 || true",
+            "timeout": 2,
+            "async": true
+          }
+        ]
+      }
+    ],
+    "Stop": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "/usr/bin/notifyutil -z 0 -p app.codexwhip.activity.finish </dev/null >/dev/null 2>&1 || true",
+            "timeout": 2,
+            "async": true
+          }
+        ]
+      }
+    ],
+    "Interrupt": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "/usr/bin/notifyutil -z 0 -p app.codexwhip.activity.cancel </dev/null >/dev/null 2>&1 || true",
+            "timeout": 2,
+            "async": true
+          }
+        ]
+      }
+    ],
+    "SessionEnd": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "/usr/bin/notifyutil -z 0 -p app.codexwhip.activity.cancel </dev/null >/dev/null 2>&1 || true",
+            "timeout": 2,
+            "async": true
+          }
+        ]
+      }
+    ]
+  }
+}

@@ -1,0 +1,208 @@
+import AppKit
+
+final class Companion: NSObject, NSApplicationDelegate {
+    let defaults: UserDefaults
+    let pad = Pad(frame: .zero)
+    let art = Picture(frame: .zero)
+    let touch = FloatingPanel(interactive: true)
+    let overlay = FloatingPanel(interactive: false)
+    let activity = Activity()
+    let feedback = Feedback()
+    var motion: Motion
+    var placement: Placement
+    var host = CGRect.zero
+    var screen = CGRect.zero
+    var status: NSStatusItem?
+    var nextFrame: Timer?
+    var follow: Timer?
+    var previewUntil = 0.0
+    var previewPID: pid_t?
+    var now: Double { ProcessInfo.processInfo.systemUptime }
+    var scale: Double { defaults.double(forKey: "size") }
+    var favorite: Cheer? { Cheer(rawValue: defaults.integer(forKey: "phrase")) }
+
+    init(defaults: UserDefaults = .standard) {
+        self.defaults = defaults
+        defaults.register(defaults: [
+            "size": 1.0, "x": 0.92, "y": 0.25, "phrase": -1, "voice": true, "volume": 0.62,
+        ])
+        placement = Placement(horizontal: defaults.double(forKey: "x"), vertical: defaults.double(forKey: "y"))
+        motion = Motion(
+            mode: Mode(rawValue: defaults.string(forKey: "mode") ?? "") ?? .whip,
+            best: defaults.integer(forKey: "best"))
+        super.init()
+        touch.contentView = pad
+        overlay.contentView = art
+        pad.onTap = { [weak self] mode in self?.tap(mode) }
+        pad.onHover = { [weak self] in self?.paint() }
+        pad.onMove = { [weak self] origin, finished in
+            guard let self else { return }
+            self.placement.drag(to: origin, in: self.host, scale: self.scale)
+            self.layout()
+            if finished { self.savePosition() }
+        }
+        pad.onMenu = { [weak self] event, view in
+            guard let self else { return }
+            NSMenu.popUpContextMenu(self.makeMenu(), with: event, for: view)
+        }
+    }
+
+    func applicationDidFinishLaunching(_ notification: Notification) {
+        let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
+        item.button?.image =
+            NSImage(systemSymbolName: "bolt.bubble.fill", accessibilityDescription: "Impatience Pro")
+            ?? NSImage(systemSymbolName: "bolt.fill", accessibilityDescription: "Impatience Pro")
+        item.button?.toolTip = "Impatience Pro"
+        let menu = NSMenu()
+        menu.delegate = self
+        item.menu = menu
+        status = item
+        activity.observe { [weak self] event in
+            guard let self else { return }
+            self.motion.activity(event, at: self.now)
+            self.paint()
+        }
+        let nc = NSWorkspace.shared.notificationCenter
+        for event in [
+            NSWorkspace.didActivateApplicationNotification, NSWorkspace.activeSpaceDidChangeNotification,
+            NSWorkspace.didWakeNotification,
+        ] {
+            nc.addObserver(self, selector: #selector(refresh), name: event, object: nil)
+        }
+        NotificationCenter.default.addObserver(
+            self, selector: #selector(refresh),
+            name: NSApplication.didChangeScreenParametersNotification, object: nil)
+        defaults.set(false, forKey: "hidden")
+        preview()
+    }
+
+    func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
+        defaults.set(false, forKey: "hidden")
+        preview()
+        return true
+    }
+
+    func applicationWillTerminate(_ notification: Notification) {
+        follow?.invalidate()
+        nextFrame?.invalidate()
+        feedback.silence()
+    }
+
+    func preview() {
+        previewPID = NSWorkspace.shared.frontmostApplication?.processIdentifier
+        previewUntil = now + 18
+        refresh()
+    }
+
+    static func codexHost(_ bundle: String) -> Bool {
+        ["com.openai.codex", "com.openai.chat", "com.openai.chatgpt"].contains(bundle.lowercased())
+    }
+
+    @objc func refresh() {
+        guard !pad.dragging else { return }
+        let front = NSWorkspace.shared.frontmostApplication
+        let bundle = front?.bundleIdentifier ?? ""
+        let codex = Self.codexHost(bundle)
+        let allApps = defaults.bool(forKey: "allApps")
+        let previewing = now < previewUntil && front?.processIdentifier == previewPID
+        if defaults.bool(forKey: "hidden") || (!codex && !allApps && !previewing) {
+            hide()
+            return
+        }
+        let bounds = codex ? front.flatMap(Placement.window) : nil
+        let displays = NSScreen.screens
+        guard let fallback = NSScreen.main ?? displays.first else { return }
+        let display: NSScreen
+        if let bounds {
+            display =
+                displays.max { a, b in
+                    let l = a.visibleFrame.intersection(bounds)
+                    let r = b.visibleFrame.intersection(bounds)
+                    return l.width * l.height < r.width * r.height
+                } ?? fallback
+        } else {
+            display = fallback
+        }
+        screen = display.visibleFrame
+        host = bounds?.intersection(screen) ?? screen
+        if host.isEmpty || host.width < 220 || host.height < 210 { host = screen }
+        layout()
+        if follow == nil && (codex || previewing) {
+            follow = Timer.scheduledTimer(withTimeInterval: 0.65, repeats: true) { [weak self] _ in
+                self?.refresh()
+            }
+            follow?.tolerance = 0.15
+        }
+        if !touch.isVisible {
+            touch.orderFrontRegardless()
+            overlay.orderFrontRegardless()
+            paint()
+        }
+    }
+
+    func hide() {
+        follow?.invalidate()
+        follow = nil
+        guard touch.isVisible || overlay.isVisible else { return }
+        touch.orderOut(nil)
+        overlay.orderOut(nil)
+        pad.hover = false
+        nextFrame?.invalidate()
+        feedback.silence()
+    }
+
+    func layout() {
+        let hit = placement.hitFrame(in: host, on: screen, scale: scale)
+        let frame = placement.stageFrame(for: hit, scale: scale)
+        if hit != touch.frame { touch.setFrame(hit, display: true) }
+        if frame != overlay.frame { overlay.setFrame(frame, display: true) }
+    }
+
+    func savePosition() {
+        defaults.set(placement.horizontal, forKey: "x")
+        defaults.set(placement.vertical, forKey: "y")
+    }
+
+    func paint() {
+        nextFrame?.invalidate()
+        guard overlay.isVisible else { return }
+        let reduced =
+            NSWorkspace.shared.accessibilityDisplayShouldReduceMotion || defaults.bool(forKey: "reduced")
+        art.pose = motion.frame(at: now, reduced: reduced, hover: pad.hover)
+        art.needsDisplay = true
+        let delay = art.pose.frameDelay
+        let tick = Timer(timeInterval: delay, repeats: false) { [weak self] _ in self?.paint() }
+        tick.tolerance = min(0.02, 0.06 * delay)
+        RunLoop.main.add(tick, forMode: .common)
+        nextFrame = tick
+    }
+
+    func tap(_ mode: Mode?) {
+        if let mode, motion.mode != mode {
+            feedback.silence()
+            motion.select(mode)
+            defaults.set(mode.rawValue, forKey: "mode")
+        }
+        motion.tap(at: now, favorite: favorite)
+        if motion.best > defaults.integer(forKey: "best") { defaults.set(motion.best, forKey: "best") }
+        pad.setAccessibilityLabel(motion.mode == .whip ? "Whip the robot" : "Cheer for the robot")
+        paint()
+        if !defaults.bool(forKey: "muted") {
+            feedback.play(
+                motion, volume: defaults.float(forKey: "volume"), voice: defaults.bool(forKey: "voice"))
+        }
+    }
+}
+
+#if !TESTS
+    @main
+    struct ImpatiencePro {
+        static func main() {
+            let app = NSApplication.shared
+            app.setActivationPolicy(.accessory)
+            let companion = Companion()
+            app.delegate = companion
+            withExtendedLifetime(companion) { app.run() }
+        }
+    }
+#endif

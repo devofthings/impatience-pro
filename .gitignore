@@ -1,0 +1,7 @@
+# Local output and film production files
+/Build/
+/Release/
+/Film/
+.DS_Store
+.env
+.env.*
