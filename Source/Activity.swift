@@ -2,6 +2,56 @@ import AppKit
 import Darwin
 
 final class Activity {
+    enum Client: String {
+        case codex = "Codex"
+        case claude = "Claude Code"
+
+        var executable: URL? {
+            let home = FileManager.default.homeDirectoryForCurrentUser.path
+            let command = self == .codex ? "codex" : "claude"
+            var candidates = [String]()
+            if self == .codex {
+                for root in ["/Applications", home + "/Applications"] {
+                    for app in ["ChatGPT", "Codex"] {
+                        let resources = root + "/" + app + ".app/Contents/Resources"
+                        candidates.append(resources + "/codex-cli/CodexCLI.app/Contents/MacOS/codex")
+                        candidates.append(resources + "/codex")
+                    }
+                }
+            }
+            candidates += ["/opt/homebrew/bin", "/usr/local/bin", home + "/.local/bin"].map {
+                $0 + "/" + command
+            }
+            return candidates.first(where: { FileManager.default.isExecutableFile(atPath: $0) })
+                .map { URL(fileURLWithPath: $0) }
+        }
+
+        var instructions: String {
+            switch self {
+            case .codex:
+                return "Open Settings → Hooks in Codex or run /hooks in the CLI. Review and trust the Impatience Pro hooks to enable activity. Restart Codex if needed."
+            case .claude:
+                return "Restart Claude Code and run /hooks to review the activity hooks. For a terminal, choose Visibility → Always visible or include your terminal in Only when focused."
+            }
+        }
+
+        func commands(install: Bool, source: URL) -> [[String]] {
+            let marketplace = "impatience-pro-local"
+            let name = self == .codex ? "impatience-activity" : "impatience-pro-activity"
+            let plugin = name + "@" + marketplace
+            if install {
+                return [
+                    ["marketplace", "add", source.path],
+                    [self == .codex ? "add" : "install", plugin],
+                ]
+            }
+            return [
+                [self == .codex ? "remove" : "uninstall", plugin],
+                ["marketplace", "remove", marketplace],
+            ]
+        }
+    }
+
     private var tokens = [Int32]()
     private var changing = false
 
@@ -23,8 +73,8 @@ final class Activity {
         process.arguments = ["plugin"] + args
         process.currentDirectoryURL = from
         process.standardInput = FileHandle.nullDevice
-        process.standardOutput = FileHandle.nullDevice
         let errors = Pipe()
+        process.standardOutput = errors
         process.standardError = errors
         try process.run()
         let data = errors.fileHandleForReading.readDataToEndOfFile()
@@ -35,20 +85,14 @@ final class Activity {
             throw NSError(
                 domain: "ImpatiencePro", code: 1,
                 userInfo: [
-                    NSLocalizedDescriptionKey: error.isEmpty ? "The Codex plugin command failed." : error
+                    NSLocalizedDescriptionKey: error.isEmpty ? "The plugin command failed." : error
                 ])
         }
     }
 
-    static func configure(install: Bool, cli: URL, source: URL) throws {
-        let marketplace = "impatience-pro-local"
-        let plugin = "impatience-activity@" + marketplace
-        if install {
-            try run(cli, ["marketplace", "add", source.path], from: source)
-            try run(cli, ["add", plugin], from: source)
-        } else {
-            try run(cli, ["remove", plugin], from: source)
-            try run(cli, ["marketplace", "remove", marketplace], from: source)
+    static func configure(_ client: Client, install: Bool, cli: URL, source: URL) throws {
+        for args in client.commands(install: install, source: source) {
+            try run(cli, args, from: source)
         }
     }
 
@@ -59,15 +103,16 @@ final class Activity {
         alert.runModal()
     }
 
-    func settings() {
+    func settings(_ client: Client) {
         guard !changing, let resources = Bundle.main.resourceURL else { return }
         let source = resources.appendingPathComponent("Marketplace", isDirectory: true)
+        let name = client.rawValue
         let alert = NSAlert()
-        alert.messageText = "React to Codex activity"
+        alert.messageText = "React to \(name) activity"
         alert.informativeText = """
-            Optional. The robot types while Codex works and celebrates when a turn ends. It follows the most recent signal across all chats on this Mac.
+            The robot types while \(name) works and celebrates when a turn ends. It follows the latest signal from any connected chat on this Mac.
 
-            Install the bundled local marketplace and activity plugin, then review the hooks in Codex. They send fixed start, finish, and cancel signals. They ignore chat content.
+            Install the bundled local marketplace and plugin for \(name). The hooks send fixed start, finish, and cancel signals. They ignore chat content.
 
             Move Impatience Pro to Applications before installing the plugin.
             """
@@ -77,48 +122,31 @@ final class Activity {
         let answer = alert.runModal()
         guard answer == .alertFirstButtonReturn || answer == .alertThirdButtonReturn else { return }
         let install = answer == .alertFirstButtonReturn
-        let home = FileManager.default.homeDirectoryForCurrentUser.path
-        let candidates =
-            [
-                "/Applications/ChatGPT.app", "/Applications/Codex.app",
-                home + "/Applications/ChatGPT.app", home + "/Applications/Codex.app",
-            ].flatMap {
-                [
-                    $0 + "/Contents/Resources/codex-cli/CodexCLI.app/Contents/MacOS/codex",
-                    $0 + "/Contents/Resources/codex",
-                ]
-            } + [
-                "/opt/homebrew/bin/codex", "/usr/local/bin/codex",
-                FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(".local/bin/codex").path,
-            ]
-        guard let path = candidates.first(where: { FileManager.default.isExecutableFile(atPath: $0) }) else {
+        guard let cli = client.executable else {
             show(
-                "Codex CLI unavailable",
-                "Install a current version of the ChatGPT desktop app or Codex CLI. The buttons work without it."
+                "\(name) CLI unavailable",
+                "Install a current version of the \(name) CLI. Both buttons work without it."
             )
             return
         }
         changing = true
         DispatchQueue.global(qos: .userInitiated).async {
             let result = Result {
-                try Activity.configure(install: install, cli: URL(fileURLWithPath: path), source: source)
+                try Activity.configure(client, install: install, cli: cli, source: source)
             }
             DispatchQueue.main.async {
                 self.changing = false
                 switch result {
                 case .success:
                     if install {
-                        self.show(
-                            "Review the activity hooks",
-                            "In Codex, open Settings → Hooks or run /hooks in the CLI. Review and trust the Impatience Pro hooks to enable activity. Restart Codex if they have not appeared yet."
-                        )
+                        self.show("Review the activity hooks", client.instructions)
                     } else {
                         self.show(
                             "Activity plugin removed",
-                            "Restart Codex if the change is not visible yet. Whip and Cheer still work.")
+                            "Restart \(name) if the change is not visible yet. Whip and Cheer still work.")
                     }
                 case .failure(let error):
-                    self.show("Couldn’t update Codex activity", error.localizedDescription)
+                    self.show("Couldn’t update \(name) activity", error.localizedDescription)
                 }
             }
         }

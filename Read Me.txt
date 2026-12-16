@@ -9,19 +9,30 @@ A little robot for long waits
 
    Scroll down to Security (Sicherheit) to find the button. Stop if macOS reports malware or a damaged app.
 
-3. Switch to Codex. Click Whip or Cheer. Click the robot to repeat your last choice.
+3. Bring a Claude, Codex, or ChatGPT desktop window to the front. Click Whip or Cheer. Click the robot to repeat your last choice.
 4. Drag the robot to move it. Right-click it or use the lightning bubble in the menu bar for settings.
 
 Cheer cycles through ¡VAMOS!, LOS JETZT!, YALLAH!, DAI!, and KOM OP! Pick a favorite under Cheer phrase. Each phrase alternates between two built-in, computer-generated recordings in its own language. They work offline. Choose Sound → Speak cheers to toggle speech or Mute to silence everything.
 
-The robot appears briefly at launch, then follows the frontmost Codex or ChatGPT window. For Codex in a terminal, turn on Show in all apps. Choose Reset position if you lose it.
+Visibility
+Open the lightning bubble in the Mac menu bar, even when the robot is hidden. Choose Visibility.
+
+Always visible keeps the robot on screen across apps without taking keyboard focus. This replaces Show in all apps and remembers your choice.
+
+Only when focused is the default. The robot follows the frontmost Claude, Codex, or ChatGPT desktop window. It hides when you switch away or minimize the last window. Bring the window back to see it again.
+
+Using Claude Code or Codex in a terminal? Select Only when focused, bring the terminal to the front, then open the lightning bubble → Visibility → Also follow Terminal. The option uses the active app’s name. It includes all windows and tabs of that app. Uncheck it to stop following that app. This works for browsers and editors too.
 
 Optional activity
-Choose Codex activity… → Install Plugin. In Codex, review the Impatience Pro hooks under Settings → Hooks or /hooks in the CLI. You might need to restart Codex. The robot types on a start signal and shows a checkmark on completion. It follows the latest signal across local chats, so overlapping tasks can interrupt each other's animations.
+Both buttons work on their own. If you also want the robot to type as an agent works and show a checkmark when a turn ends, install either plugin from the robot’s menu.
 
-The toy never sends messages or changes agent speed. The app uses window geometry to position itself. The optional plugin ignores its input and sends only fixed start, finish, and cancel notifications on this Mac.
+Claude Code activity… → Install Plugin uses your local Claude Code CLI. Restart Claude Code and run /hooks to review the hooks. Ordinary Claude desktop chats use the buttons alone.
 
-To uninstall, remove the optional plugin from Codex activity… if you installed it, then quit Impatience Pro and move it to the Trash.
+Codex activity… → Install Plugin uses the Codex CLI. Review the Impatience Pro hooks under Settings → Hooks or /hooks in the CLI. Restart Codex if needed.
+
+The toy never sends messages or changes agent speed. It uses the foreground app and window geometry without reading tab titles or chat content. The plugins ignore their input and send only fixed start, finish, and cancel signals on this Mac. The latest signal wins when tasks overlap.
+
+To uninstall, choose Remove Plugin in each activity menu you used, then quit Impatience Pro and move it to the Trash.
 
 Requires macOS 13 or later on Apple silicon or Intel.
 Project and downloads   https://github.com/devofthings/impatience-pro

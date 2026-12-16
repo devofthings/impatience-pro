@@ -1,0 +1,14 @@
+{
+  "name": "impatience-pro-local",
+  "description": "Optional Mac activity signals for Impatience Pro.",
+  "owner": {
+    "name": "Impatience Pro"
+  },
+  "plugins": [
+    {
+      "name": "impatience-pro-activity",
+      "source": "./plugins/impatience-pro-activity",
+      "description": "Make Impatience Pro react to local Claude Code turns on a Mac."
+    }
+  ]
+}

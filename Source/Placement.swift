@@ -1,5 +1,32 @@
 import AppKit
 
+enum Visibility: Int {
+    case always, focused
+}
+
+struct FrontApp {
+    let bundleID: String
+    let name: String
+    let window: () -> CGRect?
+
+    static func current() -> FrontApp? {
+        guard let app = NSWorkspace.shared.frontmostApplication,
+            let id = app.bundleIdentifier, id != Bundle.main.bundleIdentifier
+        else { return nil }
+        return FrontApp(bundleID: id, name: app.localizedName ?? id) { Placement.window(for: app) }
+    }
+
+    var supported: Bool {
+        switch bundleID.lowercased() {
+        case "com.openai.codex", "com.openai.chat", "com.openai.chatgpt",
+            "com.anthropic.claudefordesktop", "com.anthropic.claude-code":
+            return true
+        default:
+            return false
+        }
+    }
+}
+
 struct Placement {
     var horizontal: Double
     var vertical: Double
@@ -36,9 +63,14 @@ struct Placement {
                 [.optionOnScreenOnly, .excludeDesktopElements],
                 kCGNullWindowID) as? [[String: Any]]
         else { return nil }
+        return window(in: rows, pid: app.processIdentifier, top: top)
+    }
+
+    static func window(in rows: [[String: Any]], pid: pid_t, top: CGFloat) -> CGRect? {
         for row in rows {
-            guard row[kCGWindowOwnerPID as String] as? Int32 == app.processIdentifier,
+            guard row[kCGWindowOwnerPID as String] as? Int32 == pid,
                 row[kCGWindowLayer as String] as? Int == 0,
+                (row[kCGWindowAlpha as String] as? CGFloat ?? 1) > 0,
                 let info = row[kCGWindowBounds as String] as? [String: Any],
                 let box = CGRect(dictionaryRepresentation: info as CFDictionary),
                 box.width >= 300, box.height >= 240

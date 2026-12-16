@@ -99,18 +99,123 @@ struct Check {
             }
         }
 
+        let windowPID: pid_t = 175
+        func row(_ rect: CGRect, pid: pid_t = 175, layer: Int = 0, alpha: CGFloat = 1) -> [String: Any] {
+            [
+                kCGWindowOwnerPID as String: pid, kCGWindowLayer as String: layer,
+                kCGWindowAlpha as String: alpha, kCGWindowBounds as String: rect.dictionaryRepresentation,
+            ]
+        }
+        let window = CGRect(x: 120, y: 30, width: 900, height: 640)
+        let ignored = [
+            row(window, pid: 181), row(window, layer: 3), row(window, alpha: 0),
+            row(CGRect(x: 40, y: 80, width: 120, height: 65)),
+        ]
+        check(Placement.window(in: ignored, pid: windowPID, top: 1000) == nil,
+              "skip another process, floating panels, transparent windows and popovers")
+        let stacked = ignored + [row(window), row(window.offsetBy(dx: 30, dy: 20))]
+        check(Placement.window(in: stacked, pid: windowPID, top: 1000)
+              == CGRect(x: 120, y: 330, width: 900, height: 640),
+              "frontmost usable window is converted to Mac screen coordinates")
+
         let suite = "app.codexwhip.tests." + UUID().uuidString
         let defaults = UserDefaults(suiteName: suite)!
         defer { defaults.removePersistentDomain(forName: suite) }
         defaults.set(true, forKey: "muted")
-        let control = Companion(defaults: defaults)
-        control.host = NSScreen.main!.visibleFrame
-        control.screen = control.host
-        control.layout()
-        control.touch.orderFrontRegardless()
-        control.overlay.orderFrontRegardless()
-        control.paint()
+        var front: FrontApp?
+        let control = Companion(defaults: defaults) { front }
         defer { control.hide() }
+        let screen = NSScreen.main!.visibleFrame
+        let frame = screen.insetBy(dx: 30, dy: 30)
+        var bounds: CGRect? = frame
+        let claude = FrontApp(bundleID: "com.anthropic.claudefordesktop", name: "Claude") { bounds }
+        let terminal = FrontApp(bundleID: "com.apple.Terminal", name: "Terminal") { frame }
+        func visibilityMenu() -> NSMenu { control.makeMenu().item(withTitle: "Visibility")!.submenu! }
+        func choose(_ menu: NSMenu, _ title: String) {
+            let index = menu.indexOfItem(withTitle: title)
+            check(index >= 0, "menu offers " + title)
+            menu.performActionForItem(at: index)
+        }
+        func visible() -> Bool { control.touch.isVisible && control.overlay.isVisible }
+        func hidden() -> Bool { !control.touch.isVisible && !control.overlay.isVisible }
+        check(control.visibility == .focused, "new installs default to focused windows")
+        for id in ["com.openai.codex", "com.openai.chat", "com.openai.ChatGPT",
+                   "COM.ANTHROPIC.CLAUDEFORDESKTOP", "com.anthropic.claude-code"] {
+            front = FrontApp(bundleID: id, name: "Host") { frame }
+            control.refresh()
+            check(visible() && control.host == frame, "follows " + id)
+        }
+        for id in ["com.anthropic.claude-code-url-handler", "com.anthropic.claudefordesktop.helper",
+                   "com.openai.codex.other", "com.apple.Terminal"] {
+            front = FrontApp(bundleID: id, name: "Other") { frame }
+            control.refresh()
+            check(hidden() && control.follow == nil, "ignores " + id)
+        }
+        front = nil
+        _ = control.applicationShouldHandleReopen(NSApplication.shared, hasVisibleWindows: false)
+        check(hidden() && control.follow == nil, "reopen respects focus with no front app")
+        check(control.makeMenu().item(withTitle: "Whip") == nil, "waiting menu avoids invisible actions")
+        front = claude
+        control.refresh()
+        check(visible() && control.follow?.isValid == true, "Claude starts window tracking")
+        bounds = nil
+        control.refresh()
+        check(hidden() && control.nextFrame?.isValid != true && control.follow?.isValid == true,
+              "minimizing Claude stops drawing but keeps watching for restore")
+        bounds = frame.insetBy(dx: 20, dy: 20)
+        control.follow?.fire()
+        check(visible() && control.host == bounds, "Claude restores without an app activation")
+        bounds = frame.offsetBy(dx: 90000, dy: 0)
+        control.refresh()
+        check(hidden(), "offscreen windows do not move the robot to another app")
+        bounds = frame
+        control.refresh()
+        control.overlay.orderOut(nil)
+        control.refresh()
+        check(visible(), "restores a missing artwork panel")
+        choose(visibilityMenu(), "Always visible")
+        let fixed = control.touch.frame
+        check(visible() && control.host == screen && control.follow == nil, "always visible anchors to screen")
+        check(control.touch.level == .floating && control.overlay.level == .floating
+              && !control.overlay.canBecomeKey && !control.overlay.canBecomeMain && !control.touch.canBecomeMain,
+              "both panels float without taking keyboard focus")
+        front = terminal
+        control.refresh()
+        check(visible() && control.touch.frame == fixed, "switching to Terminal keeps the robot in place")
+        front = nil
+        control.refresh()
+        check(visible() && control.follow == nil, "always visible needs no foreground window")
+        check(defaults.bool(forKey: "allApps") && Companion(defaults: defaults).visibility == .always,
+              "previous Show in all apps preference survives relaunch")
+        check(visibilityMenu().item(withTitle: "Always visible")?.state == .on
+              && visibilityMenu().item(withTitle: "Only when focused")?.state == .off,
+              "only always visible has a checkmark")
+        choose(control.makeMenu(), "Hide robot")
+        front = claude
+        control.refresh()
+        check(hidden() && control.follow == nil, "manual hide wins even in always visible mode")
+        choose(control.makeMenu(), "Show robot")
+        check(visible(), "manual show restores robot")
+        front = terminal
+        choose(visibilityMenu(), "Only when focused")
+        check(hidden() && !defaults.bool(forKey: "allApps"), "focus change takes effect immediately")
+        check(visibilityMenu().item(withTitle: "Only when focused")?.state == .on
+              && visibilityMenu().item(withTitle: "Always visible")?.state == .off,
+              "only focused has a checkmark")
+        choose(visibilityMenu(), "Also follow Terminal")
+        check(visible() && control.extraApps == [terminal.bundleID], "opt in to a terminal for Claude Code")
+        check(Companion(defaults: defaults).extraApps == [terminal.bundleID], "terminal choice persists")
+        front = nil
+        control.refresh()
+        check(hidden(), "leaving the selected terminal hides the robot")
+        front = terminal
+        control.refresh()
+        choose(visibilityMenu(), "Also follow Terminal")
+        check(hidden() && control.extraApps.isEmpty, "remove the terminal and immediately hide")
+        front = claude
+        control.refresh()
+        check(control.makeMenu().item(withTitle: "Claude Code activity…") != nil
+              && control.makeMenu().item(withTitle: "Codex activity…") != nil, "both activity menus available")
         check(
             control.overlay.ignoresMouseEvents && !control.touch.ignoresMouseEvents, "effects do not eat clicks"
         )
@@ -156,15 +261,37 @@ struct Check {
             !control.touch.isVisible && !control.overlay.isVisible && control.nextFrame?.isValid != true,
             "hidden overlay stops drawing")
 
+        try checkHooks(.codex, name: "impatience-activity", cancel: "Interrupt")
+        try checkHooks(.claude, name: "impatience-pro-activity", cancel: "StopFailure")
+        print("Passed \(count) checks. No failures.")
+    }
+
+    static func checkHooks(_ client: Activity.Client, name: String, cancel: String) throws {
+        let root = URL(fileURLWithPath: "Marketplace")
+        let market = "impatience-pro-local"
+        let id = name + "@" + market
+        check(client.commands(install: true, source: root) == [
+            ["marketplace", "add", root.path], [client == .codex ? "add" : "install", id],
+        ], client.rawValue + " installs from the bundled marketplace")
+        check(client.commands(install: false, source: root) == [
+            [client == .codex ? "remove" : "uninstall", id], ["marketplace", "remove", market],
+        ], client.rawValue + " removes its own plugin and marketplace")
+        let marketPath = client == .codex ? ".agents/plugins/marketplace.json" : ".claude-plugin/marketplace.json"
+        let marketData = try Data(contentsOf: root.appendingPathComponent(marketPath))
+        let manifest = try JSONSerialization.jsonObject(with: marketData) as! [String: Any]
+        let entry = (manifest["plugins"] as! [[String: Any]])[0]
+        let source = entry["source"] as? String ?? (entry["source"] as? [String: String])?["path"]
+        check(manifest["name"] as? String == market && entry["name"] as? String == name
+              && source == "./plugins/" + name, client.rawValue + " marketplace matches the installer")
         let receiver = Activity()
         var received = [String]()
         receiver.observe { received.append($0) }
-        let hooksPath = URL(fileURLWithPath: "Marketplace/plugins/impatience-activity/hooks/hooks.json")
+        let hooksPath = root.appendingPathComponent("plugins/\(name)/hooks/hooks.json")
         let input = try Data(contentsOf: hooksPath)
         let object = try JSONSerialization.jsonObject(with: input) as! [String: Any]
         let hooks = object["hooks"] as! [String: [[String: [[String: Any]]]]]
         for (hook, signal) in [
-            ("UserPromptSubmit", "start"), ("Stop", "finish"), ("Interrupt", "cancel"),
+            ("UserPromptSubmit", "start"), ("Stop", "finish"), (cancel, "cancel"),
             ("SessionEnd", "cancel"),
         ] {
             let shell = Process()
@@ -183,9 +310,8 @@ struct Check {
             check(
                 shell.terminationStatus == 0 && pipe.fileHandleForReading.readDataToEndOfFile().isEmpty
                     && received.count == previous + 1 && received.last == signal,
-                hook + " delivers a local signal with no output")
+                client.rawValue + " " + hook + " delivers a local signal with no output")
         }
         withExtendedLifetime(receiver) {}
-        print("Passed \(count) checks. No failures.")
     }
 }

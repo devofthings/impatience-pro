@@ -128,6 +128,7 @@ final class Pad: NSView {
             dragging = false
         }
         if dragging, let origin = window?.frame.origin {
+            dragging = false
             onMove?(origin, true)
         } else {
             let point = local(event)

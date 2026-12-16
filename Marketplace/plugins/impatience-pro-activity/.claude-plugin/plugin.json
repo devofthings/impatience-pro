@@ -1,0 +1,9 @@
+{
+  "name": "impatience-pro-activity",
+  "version": "1.0.0",
+  "network": { "hosts": [] },
+  "description": "Send fixed local start, finish, and cancel signals to Impatience Pro without reading chat input.",
+  "author": {
+    "name": "Impatience Pro"
+  }
+}

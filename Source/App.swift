@@ -2,6 +2,7 @@ import AppKit
 
 final class Companion: NSObject, NSApplicationDelegate {
     let defaults: UserDefaults
+    let frontmost: () -> FrontApp?
     let pad = Pad(frame: .zero)
     let art = Picture(frame: .zero)
     let touch = FloatingPanel(interactive: true)
@@ -15,14 +16,15 @@ final class Companion: NSObject, NSApplicationDelegate {
     var status: NSStatusItem?
     var nextFrame: Timer?
     var follow: Timer?
-    var previewUntil = 0.0
-    var previewPID: pid_t?
     var now: Double { ProcessInfo.processInfo.systemUptime }
     var scale: Double { defaults.double(forKey: "size") }
     var favorite: Cheer? { Cheer(rawValue: defaults.integer(forKey: "phrase")) }
+    var visibility: Visibility { defaults.bool(forKey: "allApps") ? .always : .focused }
+    var extraApps: [String] { defaults.stringArray(forKey: "extraApps") ?? [] }
 
-    init(defaults: UserDefaults = .standard) {
+    init(defaults: UserDefaults = .standard, frontmost: @escaping () -> FrontApp? = FrontApp.current) {
         self.defaults = defaults
+        self.frontmost = frontmost
         defaults.register(defaults: [
             "size": 1.0, "x": 0.92, "y": 0.25, "phrase": -1, "voice": true, "volume": 0.62,
         ])
@@ -39,7 +41,10 @@ final class Companion: NSObject, NSApplicationDelegate {
             guard let self else { return }
             self.placement.drag(to: origin, in: self.host, scale: self.scale)
             self.layout()
-            if finished { self.savePosition() }
+            if finished {
+                self.savePosition()
+                self.refresh()
+            }
         }
         pad.onMenu = { [weak self] event, view in
             guard let self else { return }
@@ -73,12 +78,12 @@ final class Companion: NSObject, NSApplicationDelegate {
             self, selector: #selector(refresh),
             name: NSApplication.didChangeScreenParametersNotification, object: nil)
         defaults.set(false, forKey: "hidden")
-        preview()
+        refresh()
     }
 
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
         defaults.set(false, forKey: "hidden")
-        preview()
+        refresh()
         return true
     }
 
@@ -88,30 +93,30 @@ final class Companion: NSObject, NSApplicationDelegate {
         feedback.silence()
     }
 
-    func preview() {
-        previewPID = NSWorkspace.shared.frontmostApplication?.processIdentifier
-        previewUntil = now + 18
-        refresh()
-    }
-
-    static func codexHost(_ bundle: String) -> Bool {
-        ["com.openai.codex", "com.openai.chat", "com.openai.chatgpt"].contains(bundle.lowercased())
-    }
-
     @objc func refresh() {
         guard !pad.dragging else { return }
-        let front = NSWorkspace.shared.frontmostApplication
-        let bundle = front?.bundleIdentifier ?? ""
-        let codex = Self.codexHost(bundle)
-        let allApps = defaults.bool(forKey: "allApps")
-        let previewing = now < previewUntil && front?.processIdentifier == previewPID
-        if defaults.bool(forKey: "hidden") || (!codex && !allApps && !previewing) {
-            hide()
-            return
+        if defaults.bool(forKey: "hidden") { return hide() }
+        let bounds: CGRect?
+        switch visibility {
+        case .always:
+            stopFollowing()
+            bounds = nil
+        case .focused:
+            guard let app = frontmost(), app.supported || extraApps.contains(app.bundleID) else {
+                return hide()
+            }
+            // Restoring a minimized window need not reactivate its app.
+            if follow == nil {
+                follow = Timer.scheduledTimer(withTimeInterval: 0.65, repeats: true) { [weak self] _ in
+                    self?.refresh()
+                }
+                follow?.tolerance = 0.15
+            }
+            guard let frame = app.window() else { return hidePanels() }
+            bounds = frame
         }
-        let bounds = codex ? front.flatMap(Placement.window) : nil
         let displays = NSScreen.screens
-        guard let fallback = NSScreen.main ?? displays.first else { return }
+        guard let fallback = NSScreen.main ?? displays.first else { return hidePanels() }
         let display: NSScreen
         if let bounds {
             display =
@@ -125,15 +130,9 @@ final class Companion: NSObject, NSApplicationDelegate {
         }
         screen = display.visibleFrame
         host = bounds?.intersection(screen) ?? screen
-        if host.isEmpty || host.width < 220 || host.height < 210 { host = screen }
+        guard !host.isEmpty, host.width >= 220, host.height >= 210 else { return hidePanels() }
         layout()
-        if follow == nil && (codex || previewing) {
-            follow = Timer.scheduledTimer(withTimeInterval: 0.65, repeats: true) { [weak self] _ in
-                self?.refresh()
-            }
-            follow?.tolerance = 0.15
-        }
-        if !touch.isVisible {
+        if !touch.isVisible || !overlay.isVisible {
             touch.orderFrontRegardless()
             overlay.orderFrontRegardless()
             paint()
@@ -141,8 +140,16 @@ final class Companion: NSObject, NSApplicationDelegate {
     }
 
     func hide() {
+        stopFollowing()
+        hidePanels()
+    }
+
+    private func stopFollowing() {
         follow?.invalidate()
         follow = nil
+    }
+
+    private func hidePanels() {
         guard touch.isVisible || overlay.isVisible else { return }
         touch.orderOut(nil)
         overlay.orderOut(nil)
